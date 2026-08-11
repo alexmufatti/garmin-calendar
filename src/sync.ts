@@ -1,8 +1,24 @@
-import { getUpcomingWorkouts } from './garmin';
+import { format } from 'date-fns';
+import { createInterface } from 'node:readline/promises';
+import { getUpcomingWorkouts, getWorkoutDefinitions, deleteWorkoutDefinition, GarminWorkoutDefinition } from './garmin';
 import { createEvent, updateEvent, deleteEvent, fetchEvent } from './caldav';
 import { loadState, saveState, getEntry, setEntry, removeEntry } from './state';
 import { generateICS, extractTimeFromICS } from './ical';
 import { GarminWorkout } from './types';
+
+function todayStr(): string {
+  return format(new Date(), 'yyyy-MM-dd');
+}
+
+async function getUnscheduledDefinitions(): Promise<GarminWorkoutDefinition[]> {
+  // definizioni = template nella libreria workout di Garmin
+  // istanze = quei template effettivamente messi su un giorno del calendario
+  const definitions = await getWorkoutDefinitions();
+  const scheduled = await getUpcomingWorkouts();
+  const scheduledTemplateIds = new Set(scheduled.map((w) => w.workoutTemplateId));
+
+  return definitions.filter((d) => !scheduledTemplateIds.has(d.id));
+}
 
 export async function resyncAll(): Promise<void> {
   const state = loadState();
@@ -24,6 +40,90 @@ export async function resyncAll(): Promise<void> {
   console.log('\nResync complete.');
 }
 
+export async function listUnscheduled(): Promise<void> {
+  const definitions = await getWorkoutDefinitions();
+  const unscheduled = await getUnscheduledDefinitions();
+
+  console.log(`\nWorkout definitions on Garmin: ${definitions.length}`);
+  console.log(`Never put on the calendar: ${unscheduled.length}\n`);
+
+  for (const d of unscheduled) {
+    console.log(`  ○ ${d.name}  (workoutId: ${d.id})`);
+  }
+}
+
+export async function deleteUnscheduledInteractive(): Promise<void> {
+  const unscheduled = await getUnscheduledDefinitions();
+
+  if (!unscheduled.length) {
+    console.log('\nNo unscheduled workout definitions found.');
+    return;
+  }
+
+  console.log(`\nWorkout definitions never put on the calendar (${unscheduled.length}):\n`);
+  unscheduled.forEach((d, i) => {
+    console.log(`  [${i + 1}] ${d.name}  (workoutId: ${d.id})`);
+  });
+
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await rl.question(
+      '\nQuali cancellare? (es. "1,3,5", "1-4", "all", invio per annullare): '
+    );
+
+    const indices = parseSelection(answer.trim(), unscheduled.length);
+    if (!indices.length) {
+      console.log('Nessuna selezione, annullato.');
+      return;
+    }
+
+    const toDelete = indices.map((i) => unscheduled[i]);
+    console.log('\nStai per cancellare:');
+    toDelete.forEach((d) => console.log(`  ✗ ${d.name}  (workoutId: ${d.id})`));
+
+    const confirm = await rl.question(`\nConfermi la cancellazione di ${toDelete.length} workout? (y/N): `);
+    if (confirm.trim().toLowerCase() !== 'y') {
+      console.log('Annullato.');
+      return;
+    }
+
+    console.log();
+    for (const d of toDelete) {
+      try {
+        await deleteWorkoutDefinition(d.id);
+        console.log(`  🗑  cancellato  ${d.name}  (workoutId: ${d.id})`);
+      } catch (e: any) {
+        console.error(`  ❌ errore cancellando ${d.name}: ${e.message}`);
+      }
+    }
+    console.log('\nFatto.');
+  } finally {
+    rl.close();
+  }
+}
+
+function parseSelection(input: string, count: number): number[] {
+  if (!input) return [];
+  if (input.toLowerCase() === 'all') return Array.from({ length: count }, (_, i) => i);
+
+  const indices = new Set<number>();
+  for (const part of input.split(',').map((s) => s.trim()).filter(Boolean)) {
+    const rangeMatch = part.match(/^(\d+)-(\d+)$/);
+    if (rangeMatch) {
+      const [, fromStr, toStr] = rangeMatch;
+      const from = Number(fromStr);
+      const to = Number(toStr);
+      for (let n = from; n <= to; n++) {
+        if (n >= 1 && n <= count) indices.add(n - 1);
+      }
+    } else {
+      const n = Number(part);
+      if (Number.isInteger(n) && n >= 1 && n <= count) indices.add(n - 1);
+    }
+  }
+  return [...indices].sort((a, b) => a - b);
+}
+
 export async function syncWorkouts(): Promise<void> {
   const state = loadState();
   const workouts = await getUpcomingWorkouts();
@@ -34,11 +134,14 @@ export async function syncWorkouts(): Promise<void> {
   console.log(`\nWorkouts found on Garmin: ${workouts.length}`);
 
   const activeIds = new Set(workouts.map((w) => w.id));
+  const today = todayStr();
 
   for (const workout of workouts) {
     const entry = getEntry(state, workout.id);
 
     if (!entry) {
+      // niente evento esistente da correggere: creane uno solo se è ancora futuro
+      if (workout.date < today) continue;
       await handleCreate(state, workout, defaultTime, extraSeconds);
     } else if (entry.garminDate !== workout.date) {
       await handleDateChange(state, workout, entry, extraSeconds);

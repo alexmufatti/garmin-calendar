@@ -10,6 +10,8 @@
     "resync": "ts-node src/index.ts resync",
     "calendars": "ts-node src/index.ts calendars",
     "durations": "ts-node src/index.ts durations",
+    "unscheduled": "ts-node src/index.ts unscheduled",
+    "clean-unscheduled": "ts-node src/index.ts clean-unscheduled",
     "build": "tsc --build",
     "start": "node build/index.js sync"
   },

@@ -61,6 +61,14 @@ export async function createEvent(uid: string, ics: string): Promise<string> {
   return `${calendar.url}${filename}`;
 }
 
+export async function fetchAllEventHrefs(): Promise<Set<string>> {
+  const client = await getClient();
+  const calendar = await getCalendar();
+
+  const objects = await client.fetchCalendarObjects({ calendar });
+  return new Set(objects.map((o) => o.url));
+}
+
 export async function fetchEvent(href: string): Promise<DAVObject | null> {
   const client = await getClient();
   const calendar = await getCalendar();

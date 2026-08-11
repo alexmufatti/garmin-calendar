@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import { getRawCalendar, getUpcomingWorkouts } from './garmin';
-import { syncWorkouts, resyncAll } from './sync';
+import { syncWorkouts, resyncAll, listUnscheduled, deleteUnscheduledInteractive } from './sync';
 import { listCalendars } from './caldav';
 
 const command = process.argv[2];
@@ -59,13 +59,23 @@ async function main(): Promise<void> {
       await syncWorkouts();
       break;
 
+    case 'unscheduled':
+      await listUnscheduled();
+      break;
+
+    case 'clean-unscheduled':
+      await deleteUnscheduledInteractive();
+      break;
+
     default:
       console.log('Usage:');
-      console.log('  npm run fetch      — print raw JSON from Garmin (debug)');
-      console.log('  npm run workouts   — print parsed upcoming workouts');
-      console.log('  npm run calendars  — list available CalDAV calendars');
-      console.log('  npm run sync       — sync workouts to CalDAV calendar');
-      console.log('  npm run resync     — force-update all events');
+      console.log('  npm run fetch             — print raw JSON from Garmin (debug)');
+      console.log('  npm run workouts          — print parsed upcoming workouts');
+      console.log('  npm run calendars         — list available CalDAV calendars');
+      console.log('  npm run sync              — sync workouts to CalDAV calendar');
+      console.log('  npm run resync            — force-update all events');
+      console.log('  npm run unscheduled       — list workout definitions never put on the calendar');
+      console.log('  npm run clean-unscheduled — interactively delete unscheduled workout definitions from Garmin');
   }
 }
 

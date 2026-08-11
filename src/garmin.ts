@@ -30,15 +30,20 @@ export async function getRawCalendar(daysAhead = 7): Promise<unknown[]> {
   return results;
 }
 
-export async function getUpcomingWorkouts(daysAhead?: number): Promise<GarminWorkout[]> {
+export async function getUpcomingWorkouts(daysAhead?: number, daysBehind?: number): Promise<GarminWorkout[]> {
   const days = daysAhead ?? Number(process.env.DAYS_AHEAD ?? 60);
+  // finestra di grazia per intercettare allenamenti spostati nel passato
+  // rispetto all'ultimo sync, altrimenti spariscono dalla vista prima che
+  // il tool possa correggere/rimuovere l'evento sul calendario
+  const behind = daysBehind ?? Number(process.env.DAYS_BEHIND ?? 7);
   const gc = await createClient();
   const today = new Date();
+  const start = addDays(today, -behind);
   const end = addDays(today, days);
-  const todayStr = format(today, 'yyyy-MM-dd');
+  const startStr = format(start, 'yyyy-MM-dd');
   const endStr = format(end, 'yyyy-MM-dd');
 
-  const months = uniqueMonths(today, days);
+  const months = uniqueMonths(start, behind + days);
   const workouts: GarminWorkout[] = [];
   const seen = new Set<string>();
   // cache per evitare chiamate duplicate allo stesso workoutId
@@ -54,7 +59,7 @@ export async function getUpcomingWorkouts(daysAhead?: number): Promise<GarminWor
 
       // il campo con la data è "date", non "startTimestampLocal" (che è null)
       const date: string | undefined = item.date;
-      if (!date || date < todayStr || date > endStr) continue;
+      if (!date || date < startStr || date > endStr) continue;
 
       const calItemId = String(item.id);
       if (seen.has(calItemId)) continue;
@@ -84,6 +89,38 @@ export async function getUpcomingWorkouts(daysAhead?: number): Promise<GarminWor
   }
 
   return workouts.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export interface GarminWorkoutDefinition {
+  id: string;
+  name: string;
+}
+
+// Libreria workout ("definizioni"): i template creati/salvati su Garmin,
+// indipendenti dal fatto che siano mai stati messi su un giorno del calendario.
+export async function getWorkoutDefinitions(): Promise<GarminWorkoutDefinition[]> {
+  const gc = await createClient();
+  const pageSize = 100;
+  const definitions: GarminWorkoutDefinition[] = [];
+
+  for (let start = 0; ; start += pageSize) {
+    const page = await gc.getWorkouts(start, pageSize);
+    if (!page.length) break;
+
+    for (const w of page) {
+      if (w.workoutId === undefined) continue;
+      definitions.push({ id: String(w.workoutId), name: w.workoutName });
+    }
+
+    if (page.length < pageSize) break;
+  }
+
+  return definitions;
+}
+
+export async function deleteWorkoutDefinition(workoutId: string): Promise<void> {
+  const gc = await createClient();
+  await gc.deleteWorkout({ workoutId });
 }
 
 function uniqueMonths(start: Date, daysAhead: number): { year: number; month: number }[] {
