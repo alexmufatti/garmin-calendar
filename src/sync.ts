@@ -1,6 +1,6 @@
 import { format } from 'date-fns';
 import { createInterface } from 'node:readline/promises';
-import { getUpcomingWorkouts, getWorkoutDefinitions, deleteWorkoutDefinition, GarminWorkoutDefinition } from './garmin';
+import { getUpcomingWorkouts, getWorkoutDefinitions, deleteWorkoutDefinitions, GarminWorkoutDefinition } from './garmin';
 import { createEvent, updateEvent, deleteEvent, fetchEvent } from './caldav';
 import { loadState, saveState, getEntry, setEntry, removeEntry } from './state';
 import { generateICS, extractTimeFromICS } from './ical';
@@ -88,14 +88,10 @@ export async function deleteUnscheduledInteractive(): Promise<void> {
     }
 
     console.log();
-    for (const d of toDelete) {
-      try {
-        await deleteWorkoutDefinition(d.id);
-        console.log(`  🗑  cancellato  ${d.name}  (workoutId: ${d.id})`);
-      } catch (e: any) {
-        console.error(`  ❌ errore cancellando ${d.name}: ${e.message}`);
-      }
-    }
+    await deleteWorkoutDefinitions(toDelete, (d, err) => {
+      if (err) console.error(`  ❌ errore cancellando ${d.name}: ${err.message}`);
+      else console.log(`  🗑  cancellato  ${d.name}  (workoutId: ${d.id})`);
+    });
     console.log('\nFatto.');
   } finally {
     rl.close();

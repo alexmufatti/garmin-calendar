@@ -4,12 +4,31 @@ import { GarminWorkout } from './types';
 
 const GC_API = 'https://connectapi.garmin.com';
 
+function isRateLimited(e: any): boolean {
+  return /\b429\b|Too Many Requests|rate.?limit/i.test(String(e?.message ?? e));
+}
+
+// Cloudflare (sso.garmin.com) risponde 429 con retry_after ~30s: riprova con backoff esponenziale
+async function withRetry<T>(label: string, fn: () => Promise<T>, maxRetries = 5): Promise<T> {
+  let delayMs = 30_000;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!isRateLimited(e) || attempt >= maxRetries) throw e;
+      console.warn(`  ⏳ rate limit su ${label}, riprovo tra ${delayMs / 1000}s (${attempt + 1}/${maxRetries})`);
+      await new Promise((r) => setTimeout(r, delayMs));
+      delayMs *= 2;
+    }
+  }
+}
+
 async function createClient(): Promise<GarminConnect> {
   const gc = new GarminConnect({
     username: process.env.GARMIN_EMAIL!,
     password: process.env.GARMIN_PASSWORD!,
   });
-  await gc.login();
+  await withRetry('login', () => gc.login());
   return gc;
 }
 
@@ -118,9 +137,20 @@ export async function getWorkoutDefinitions(): Promise<GarminWorkoutDefinition[]
   return definitions;
 }
 
-export async function deleteWorkoutDefinition(workoutId: string): Promise<void> {
+// Un solo login per tutto il batch: un login per workout scatena il rate limit di sso.garmin.com
+export async function deleteWorkoutDefinitions(
+  items: GarminWorkoutDefinition[],
+  onResult: (item: GarminWorkoutDefinition, error?: Error) => void
+): Promise<void> {
   const gc = await createClient();
-  await gc.deleteWorkout({ workoutId });
+  for (const item of items) {
+    try {
+      await withRetry(`cancellazione ${item.name}`, () => gc.deleteWorkout({ workoutId: item.id }));
+      onResult(item);
+    } catch (e: any) {
+      onResult(item, e);
+    }
+  }
 }
 
 function uniqueMonths(start: Date, daysAhead: number): { year: number; month: number }[] {
