@@ -10,6 +10,14 @@ function todayStr(): string {
   return format(new Date(), 'yyyy-MM-dd');
 }
 
+// Titolo dell'evento con la distanza totale, arrotondata a 0,5 km
+function eventTitle(workout: GarminWorkout): string {
+  if (workout.distanceMeters <= 0) return workout.title;
+  const km = Math.round(workout.distanceMeters / 500) / 2;
+  const label = String(km).replace('.', ',');
+  return `${workout.title} · ${workout.distanceEstimated ? '~' : ''}${label} km`;
+}
+
 async function getUnscheduledDefinitions(): Promise<GarminWorkoutDefinition[]> {
   // definizioni = template nella libreria workout di Garmin
   // istanze = quei template effettivamente messi su un giorno del calendario
@@ -30,6 +38,8 @@ export async function resyncAll(): Promise<void> {
   for (const workout of workouts) {
     const entry = getEntry(state, workout.id);
     if (!entry) {
+      // come in sync: niente eventi nuovi per allenamenti già passati
+      if (workout.date < todayStr()) continue;
       await handleCreate(state, workout, process.env.DEFAULT_TIME ?? '07:00:00', extraSeconds);
     } else {
       await handleDateChange(state, workout, entry, extraSeconds);
@@ -171,7 +181,7 @@ async function handleCreate(
   const uid = `garmin-cal-${workout.id}@garmin-caldav-sync`;
   const ics = generateICS({
     uid,
-    title: workout.title,
+    title: eventTitle(workout),
     date: workout.date,
     time: defaultTime,
     durationSeconds: workout.durationSeconds + extraSeconds,
@@ -203,7 +213,7 @@ async function handleDateChange(
 
   const ics = generateICS({
     uid: entry.caldavUid,
-    title: workout.title,
+    title: eventTitle(workout),
     date: workout.date,
     time: currentTime,
     durationSeconds: workout.durationSeconds + extraSeconds,

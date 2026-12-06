@@ -4,6 +4,8 @@ export interface GarminWorkout {
   title: string;
   date: string;          // YYYY-MM-DD
   durationSeconds: number;
+  distanceMeters: number;     // 0 se l'allenamento non ha distanza (es. forza)
+  distanceEstimated: boolean; // true se include tratti a tempo convertiti in distanza
 }
 
 export interface StateEntry {

@@ -3,3 +3,4 @@ build/
 .env
 *.state.json
 CLAUDE.md
+.garmin-tokens/
